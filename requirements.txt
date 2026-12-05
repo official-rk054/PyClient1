@@ -1,0 +1,7 @@
+# Runtime dependencies
+httpx
+python-dotenv
+
+# Development and test dependencies
+pytest
+respx
