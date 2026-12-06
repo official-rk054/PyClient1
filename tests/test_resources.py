@@ -22,6 +22,7 @@ from pyclient import (
     SpecificationResponse,
     TimeoutError as PyClientTimeoutError,
     UserResponse,
+    ValidationError,
 )
 
 BASE_URL = "http://127.0.0.1:8000"
@@ -106,7 +107,7 @@ def test_categories_crud_routes_and_models() -> None:
         )
 
         with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
-            client.set_token("tok")
+            client.set_basic_auth("user", "secret123")
             listed = client.categories.list(skip=0, limit=50)
             assert len(listed) == 1
             assert isinstance(listed[0], CategoryResponse)
@@ -148,9 +149,13 @@ def test_products_and_specifications_routes_and_models() -> None:
         )
 
         with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
-            client.set_token("tok")
+            client.set_basic_auth("user", "secret123")
             prods = client.products.list(
-                category_id=CAT_UUID, include_inactive=True, skip=10, limit=25
+                name="laptop",
+                category_id=CAT_UUID,
+                include_inactive=True,
+                skip=10,
+                limit=25,
             )
             assert isinstance(prods[0], ProductResponse)
             assert prods[0].price_paise == 10000
@@ -174,6 +179,7 @@ def test_products_and_specifications_routes_and_models() -> None:
             assert client.specifications.delete(SPEC_UUID).message == "Specification deleted"
 
         url_str = str(list_route.calls[0].request.url)
+        assert "name=laptop" in url_str
         assert f"category_id={CAT_UUID}" in url_str
         assert "include_inactive=true" in url_str
         assert "skip=10" in url_str
@@ -188,7 +194,7 @@ def test_orders_create_rejects_user_id_and_extra_fields_and_does_not_retry() -> 
         )
 
         with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
-            client.set_token("tok")
+            client.set_basic_auth("user", "secret123")
             with pytest.raises(ValueError):
                 client.orders.create([{"product_id": PROD_UUID, "quantity": 1, "user_id": "attacker"}])
             with pytest.raises(ValueError):
@@ -211,7 +217,7 @@ def test_orders_create_does_not_retry_on_timeout() -> None:
         )
 
         with ProductClient(base_url=BASE_URL, timeout=2.0) as client:
-            client.set_token("tok")
+            client.set_basic_auth("user", "secret123")
             with pytest.raises(PyClientTimeoutError):
                 client.orders.create([{"product_id": PROD_UUID, "quantity": 1}])
 
@@ -262,7 +268,7 @@ def test_orders_read_update_delete_and_admin_user() -> None:
         )
 
         with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
-            client.set_token("admin-tok")
+            client.set_basic_auth("admin", "secret123")
             created_user = client.auth.create_admin_user(
                 "newadmin", "password123", role="admin"
             )
@@ -299,7 +305,7 @@ def test_order_create_model_and_malformed_response_rejection() -> None:
         mock.get(f"/orders/{ORDER_UUID}").mock(return_value=httpx.Response(200, json=bad_order))
 
         with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
-            client.set_token("tok")
+            client.set_basic_auth("user", "secret123")
             created = client.orders.create(
                 OrderCreate(items=[OrderItemCreate(product_id=PROD_UUID, quantity=1)])
             )
@@ -320,10 +326,29 @@ def test_strict_boolean_inputs_and_non_list_responses_rejected() -> None:
         mock.get("/categories").mock(return_value=httpx.Response(200, json={"not": "a list"}))
 
         with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
-            client.set_token("tok")
+            client.set_basic_auth("user", "secret123")
             with pytest.raises(ValueError, match="include_inactive"):
                 client.products.list(include_inactive="false")  # type: ignore[arg-type]
             with pytest.raises(ValueError, match="is_active"):
                 client.products.update(PROD_UUID, is_active="true")  # type: ignore[arg-type]
             with pytest.raises(ValueError, match="must be a list"):
                 client.categories.list()
+
+
+def test_duplicate_product_http_400_validation_error() -> None:
+    with respx.mock(base_url=API_URL, assert_all_called=True) as mock:
+        mock.post("/products").mock(
+            return_value=httpx.Response(400, json={"detail": "Product already exists"})
+        )
+
+        with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
+            client.set_basic_auth("admin", "secret123")
+            with pytest.raises(ValidationError) as exc_info:
+                client.products.create(
+                    name="Phone",
+                    price_paise=10000,
+                    category_id=CAT_UUID,
+                )
+
+        assert exc_info.value.status_code == 400
+        assert exc_info.value.detail == {"detail": "Product already exists"}

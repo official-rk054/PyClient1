@@ -19,6 +19,9 @@ dev = [
     "respx",
 ]
 
+[project.scripts]
+pyclient = "pyclient.cli:main"
+
 [tool.setuptools.packages.find]
 include = ["pyclient*"]
 

@@ -1,4 +1,4 @@
-"""HTTPX transport layer with in-memory token management and safe error handling."""
+"""HTTPX transport layer with HTTP Basic Auth and safe error handling."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from pyclient.exceptions import (
 )
 
 API_PREFIX = "/api/v1"
-_BEARER_PATTERN = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*")
+_AUTH_SCHEME_PATTERN = re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*")
 _SENSITIVE_KEYS = frozenset(
     {
         "password",
@@ -66,17 +66,17 @@ def _extract_safe_detail(response: httpx.Response) -> Any:
     text = response.text.strip()
     if not text:
         return None
-    scrubbed = _BEARER_PATTERN.sub("Bearer [REDACTED]", text)
+    scrubbed = _AUTH_SCHEME_PATTERN.sub(r"\1 [REDACTED]", text)
     return scrubbed[:500]
 
 
 class HttpTransport:
-    """Manages HTTPX client lifecycle, bearer auth headers, and error mapping."""
+    """Manages HTTPX client lifecycle, HTTP Basic Auth, and error mapping."""
 
     def __init__(self, config: ClientConfig) -> None:
         self._config = config
         self._api_base_url = _normalize_api_base_url(config.base_url)
-        self._access_token: Optional[str] = None
+        self._basic_auth: Optional[httpx.BasicAuth] = None
         self._closed = False
         self._client = httpx.Client(
             base_url=self._api_base_url,
@@ -94,29 +94,28 @@ class HttpTransport:
 
     @property
     def is_authenticated(self) -> bool:
-        """Return True if an access token is currently held in memory."""
-        return self._access_token is not None
+        """Return True if Basic Auth credentials are currently configured."""
+        return self._basic_auth is not None
 
-    def set_token(self, token: str) -> None:
-        """Store an access token in memory."""
-        if any(ch in token for ch in ("\r", "\n", "\x00")):
-            raise ValueError("Access token must not contain control characters.")
-        cleaned = token.strip()
-        if cleaned.lower() == "bearer":
-            raise ValueError("Access token must be a non-empty string.")
-        if cleaned.lower().startswith("bearer "):
-            cleaned = cleaned[7:].strip()
-        if not cleaned:
-            raise ValueError("Access token must be a non-empty string.")
-        self._access_token = cleaned
+    def set_basic_auth(self, username: str, password: str) -> None:
+        """Configure HTTP Basic Authentication credentials in memory."""
+        if not isinstance(username, str) or not isinstance(password, str):
+            raise ValueError("Username and password must be strings.")
+        if any(ch in username for ch in ("\r", "\n", "\x00", ":")):
+            raise ValueError("Username must not contain ':' or control characters.")
+        if any(ch in password for ch in ("\r", "\n", "\x00")):
+            raise ValueError("Password must not contain control characters.")
+        if not username.strip() or not password:
+            raise ValueError("Username and password must be non-empty.")
+        self._basic_auth = httpx.BasicAuth(username=username, password=password)
 
-    def clear_token(self) -> None:
-        """Clear the in-memory access token."""
-        self._access_token = None
+    def clear_auth(self) -> None:
+        """Clear configured Basic Auth credentials from memory."""
+        self._basic_auth = None
 
     def close(self) -> None:
         """Clear in-memory credentials and close the underlying HTTPX client."""
-        self._access_token = None
+        self._basic_auth = None
         self._closed = True
         self._client.close()
 
@@ -135,7 +134,7 @@ class HttpTransport:
         Args:
             method: HTTP method (GET, POST, PUT, DELETE).
             path: Route path relative to `/api/v1` (e.g. `/products`).
-            auth_required: When True and a token is stored, attach Bearer auth.
+            auth_required: When True and credentials are configured, attach HTTP Basic Auth.
                 When False (public routes), never attach Authorization headers.
             json: Optional JSON request body.
             data: Optional form-encoded request body.
@@ -147,15 +146,13 @@ class HttpTransport:
         if self._closed:
             raise TransportError("Client is closed.")
 
-        headers: dict[str, str] = {}
-        if auth_required and self._access_token is not None:
-            headers["Authorization"] = f"Bearer {self._access_token}"
+        request_auth = self._basic_auth if auth_required else None
 
         try:
             response = self._client.request(
                 method=method.upper(),
                 url=path,
-                headers=headers,
+                auth=request_auth,
                 json=json,
                 data=data,
                 params=params,

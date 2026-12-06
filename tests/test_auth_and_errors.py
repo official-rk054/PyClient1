@@ -1,8 +1,8 @@
-"""Unit tests for authentication, bearer headers, error handling, and timeouts."""
+"""Unit tests for HTTP Basic Authentication, error handling, and timeouts."""
 
 from __future__ import annotations
 
-import json
+import base64
 import ssl
 
 import httpx
@@ -19,7 +19,6 @@ from pyclient import (
     ProductClient,
     ServerError,
     TimeoutError as PyClientTimeoutError,
-    TokenResponse,
     TransportError,
     UserResponse,
     ValidationError,
@@ -40,76 +39,60 @@ def _user_payload(role: str = "user") -> dict[str, object]:
     }
 
 
-def test_login_stores_token_and_attaches_bearer_header() -> None:
+def test_login_configures_basic_auth_and_verifies_via_me() -> None:
+    expected_b64 = base64.b64encode(b"alice:password123").decode("ascii")
     with respx.mock(base_url=BASE_URL, assert_all_called=True) as mock:
-        login_route = mock.post("/auth/login").mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "access_token": "secret-jwt-123",
-                    "token_type": "bearer",
-                    "expires_in": 3600,
-                    "user": _user_payload(),
-                },
-            )
-        )
         me_route = mock.get("/auth/me").mock(
-            return_value=httpx.Response(200, json=_user_payload())
+            return_value=httpx.Response(200, json=_user_payload(role="admin"))
         )
 
         with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
             assert not client.is_authenticated
-            result = client.auth.login("alice", "password123")
-            assert isinstance(result, TokenResponse)
-            assert result.access_token == "secret-jwt-123"
-            assert result.expires_in == 3600
-            assert result.user.username == "alice"
+            user = client.auth.login("alice", "password123")
+            assert isinstance(user, UserResponse)
+            assert user.username == "alice"
+            assert user.role == "admin"
+            assert str(user.user_id) == USER_UUID
             assert client.is_authenticated
-            assert "secret-jwt-123" not in repr(client)
+            assert "password123" not in repr(client)
+            assert expected_b64 not in repr(client)
 
-            me = client.auth.me()
-            assert isinstance(me, UserResponse)
-            assert str(me.user_id) == USER_UUID
-
-        assert login_route.called
-        assert json.loads(login_route.calls[0].request.content) == {
-            "username": "alice",
-            "password": "password123",
-        }
-        assert "Authorization" not in login_route.calls[0].request.headers
-        assert me_route.calls[0].request.headers["Authorization"] == "Bearer secret-jwt-123"
+        assert me_route.call_count == 1
+        auth_header = me_route.calls[0].request.headers["Authorization"]
+        assert auth_header == f"Basic {expected_b64}"
+        assert "Bearer" not in auth_header
 
 
-def test_public_routes_never_attach_existing_token() -> None:
+def test_failed_login_clears_basic_auth() -> None:
+    with respx.mock(base_url=BASE_URL, assert_all_called=True) as mock:
+        mock.get("/auth/me").mock(
+            return_value=httpx.Response(401, json={"detail": "Invalid credentials"})
+        )
+
+        with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
+            with pytest.raises(AuthenticationError) as exc_info:
+                client.auth.login("alice", "wrong-password")
+            assert not client.is_authenticated
+            assert "wrong-password" not in str(exc_info.value)
+
+
+def test_public_routes_never_attach_existing_basic_auth() -> None:
     with respx.mock(base_url=BASE_URL, assert_all_called=True) as mock:
         reg_route = mock.post("/auth/register").mock(
             return_value=httpx.Response(201, json=_user_payload())
-        )
-        login_route = mock.post("/auth/login").mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "access_token": "new-tok",
-                    "token_type": "bearer",
-                    "expires_in": 3600,
-                    "user": _user_payload(),
-                },
-            )
         )
         health_route = mock.get("/health").mock(
             return_value=httpx.Response(200, json={"status": "ok"})
         )
 
         with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
-            client.set_token("existing-token-should-not-leak")
+            client.set_basic_auth("alice", "password123")
             user = client.auth.register("alice", "password123")
             assert isinstance(user, UserResponse)
             assert client.health() == {"status": "ok"}
-            client.auth.login("alice", "password123")
 
         assert "Authorization" not in reg_route.calls[0].request.headers
         assert "Authorization" not in health_route.calls[0].request.headers
-        assert "Authorization" not in login_route.calls[0].request.headers
 
 
 def test_register_and_login_validation() -> None:
@@ -124,14 +107,14 @@ def test_register_and_login_validation() -> None:
             client.auth.login("alice", "")
 
 
-def test_logout_clears_token() -> None:
+def test_logout_clears_basic_auth() -> None:
     with respx.mock(base_url=BASE_URL, assert_all_called=True) as mock:
         me_route = mock.get("/auth/me").mock(
             return_value=httpx.Response(200, json=_user_payload())
         )
 
         with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
-            client.set_token("tok-1")
+            client.set_basic_auth("alice", "password123")
             assert client.is_authenticated
             client.auth.logout()
             assert not client.is_authenticated
@@ -170,12 +153,12 @@ def test_api_errors_map_without_leaking_secrets(
         )
 
         with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
-            client.set_token("bearer-secret-xyz")
+            client.set_basic_auth("alice", "basic-secret-xyz")
             with pytest.raises(expected_exc) as exc_info:
                 client.products.list()
 
         err = exc_info.value
-        assert "bearer-secret-xyz" not in str(err)
+        assert "basic-secret-xyz" not in str(err)
         assert err.status_code == status_code  # type: ignore[attr-defined]
         assert err.detail["password"] == "[REDACTED]"  # type: ignore[attr-defined]
         assert err.detail["access_token"] == "[REDACTED]"  # type: ignore[attr-defined]
@@ -195,7 +178,7 @@ def test_network_error_raises_pyclient_network_error() -> None:
         mock.get("/products").mock(side_effect=httpx.ConnectError("connection refused"))
 
         with ProductClient(base_url=BASE_URL, timeout=2.0) as client:
-            client.set_token("secret-header-tok")
+            client.set_basic_auth("alice", "secret-header-pass")
             with pytest.raises(NetworkError) as exc_info:
                 client.products.list()
 
@@ -212,7 +195,7 @@ def test_redirects_are_not_followed() -> None:
         )
 
         with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
-            client.set_token("bearer-tok")
+            client.set_basic_auth("alice", "secret-pass")
             with pytest.raises(APIError) as exc_info:
                 client.products.list()
 
@@ -233,7 +216,7 @@ def test_error_sanitization_problem_json_and_text_bearer() -> None:
             return_value=httpx.Response(
                 502,
                 headers={"content-type": "text/plain"},
-                text="upstream failed with Bearer secret.jwt.token",
+                text="upstream failed with Basic dXNlcjpzZWNyZXQ=",
             )
         )
 
@@ -245,14 +228,14 @@ def test_error_sanitization_problem_json_and_text_bearer() -> None:
 
             with pytest.raises(ServerError) as err2:
                 client.categories.list()
-            assert "secret.jwt.token" not in str(err2.value.detail)
-            assert "Bearer [REDACTED]" in str(err2.value.detail)
+            assert "dXNlcjpzZWNyZXQ=" not in str(err2.value.detail)
+            assert "Basic [REDACTED]" in str(err2.value.detail)
 
 
-def test_close_clears_token_and_blocks_subsequent_requests() -> None:
+def test_close_clears_basic_auth_and_blocks_subsequent_requests() -> None:
     client = ProductClient(base_url=BASE_URL, timeout=5.0)
     with client:
-        client.set_token("tok-before-close")
+        client.set_basic_auth("alice", "pass-before-close")
         assert client.is_authenticated
 
     assert not client.is_authenticated
@@ -260,15 +243,21 @@ def test_close_clears_token_and_blocks_subsequent_requests() -> None:
         client.products.list()
 
 
-def test_set_token_validation_and_bearer_prefix_stripping() -> None:
+def test_set_basic_auth_validation() -> None:
     with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
         with pytest.raises(ValueError):
-            client.set_token("bad\r\ntoken")
+            client.set_basic_auth("bad:user", "password123")
         with pytest.raises(ValueError):
-            client.set_token("Bearer   ")
+            client.set_basic_auth("alice\r\n", "password123")
+        with pytest.raises(ValueError):
+            client.set_basic_auth("alice", "bad\npass")
+        with pytest.raises(ValueError):
+            client.set_basic_auth("", "password123")
+        with pytest.raises(ValueError):
+            client.set_basic_auth("alice", "")
 
-        client.set_token("Bearer clean-jwt")
-        assert client._transport._access_token == "clean-jwt"  # noqa: SLF001
+        client.set_basic_auth("alice", "clean-pass")
+        assert client.is_authenticated
 
 
 def test_tls_verification_enabled_by_default() -> None:
@@ -280,23 +269,11 @@ def test_tls_verification_enabled_by_default() -> None:
 
 def test_malformed_auth_responses_rejected() -> None:
     with respx.mock(base_url=BASE_URL, assert_all_called=True) as mock:
-        mock.post("/auth/login").mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "access_token": "tok",
-                    "token_type": "mac",
-                    "expires_in": 3600,
-                    "user": _user_payload(),
-                },
-            )
-        )
         mock.get("/auth/me").mock(
             return_value=httpx.Response(200, json=_user_payload(role="superadmin"))
         )
 
         with ProductClient(base_url=BASE_URL, timeout=5.0) as client:
-            with pytest.raises(ValueError, match="token_type"):
-                client.auth.login("alice", "password123")
             with pytest.raises(ValueError, match="role"):
-                client.auth.me()
+                client.auth.login("alice", "password123")
+            assert not client.is_authenticated

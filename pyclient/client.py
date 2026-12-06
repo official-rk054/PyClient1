@@ -20,7 +20,7 @@ class ProductClient:
     """Synchronous HTTPX-based SDK client for the Product Management System.
 
     Supports context-manager usage (`with ProductClient(...) as client:`) and
-    explicit `close()`. Access tokens are held in memory only.
+    explicit `close()`. Basic Auth credentials are held in memory only.
     """
 
     def __init__(
@@ -49,12 +49,12 @@ class ProductClient:
 
     @property
     def is_authenticated(self) -> bool:
-        """Return True if an access token is currently stored in memory."""
+        """Return True if Basic Auth credentials are currently configured."""
         return self._transport.is_authenticated
 
-    def set_token(self, token: str) -> None:
-        """Store an access token in memory."""
-        self._transport.set_token(token)
+    def set_basic_auth(self, username: str, password: str) -> None:
+        """Configure HTTP Basic Authentication credentials in memory."""
+        self._transport.set_basic_auth(username, password)
 
     def health(self) -> dict[str, str]:
         """Check backend liveness via `GET /health` (public)."""
@@ -65,8 +65,8 @@ class ProductClient:
         return dict(self._transport.request("GET", "/health/ready", auth_required=False))
 
     def logout(self) -> None:
-        """Clear the in-memory access token."""
-        self._transport.clear_token()
+        """Clear in-memory Basic Auth credentials."""
+        self._transport.clear_auth()
 
     def close(self) -> None:
         """Close underlying HTTPX connections."""

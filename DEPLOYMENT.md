@@ -26,10 +26,11 @@ python -m pip install --upgrade pip
 python -m pip install dist\pyclient-0.1.0-py3-none-any.whl
 ```
 
-Verify the import:
+Verify the import and CLI entry point:
 
 ```powershell
 python -c "from pyclient import ProductClient; print(ProductClient)"
+pyclient --help  # or run `pyclient` interactively
 ```
 
 ## 4. Production Environment Configuration

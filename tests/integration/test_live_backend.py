@@ -22,6 +22,7 @@ from pyclient import (
     NotFoundError,
     OrderItemCreate,
     ProductClient,
+    ValidationError,
 )
 
 pytestmark = pytest.mark.integration
@@ -63,20 +64,19 @@ def test_stage_a_and_b_connectivity_and_authentication() -> None:
             client.auth.login(user_name, "invalid-password-attempt")
         assert not client.is_authenticated
 
-        # User login & /auth/me
-        tok = client.auth.login(user_name, user_pass)
-        assert tok.access_token
-        assert client.is_authenticated
-        me = client.auth.me()
+        # User login via Basic Auth + /auth/me
+        me = client.auth.login(user_name, user_pass)
         assert me.username == user_name
+        assert me.role == "user"
+        assert client.is_authenticated
+        assert client.auth.me().username == user_name
         client.logout()
         assert not client.is_authenticated
 
-        # Admin login & /auth/me
-        admin_tok = client.auth.login(admin_name, admin_pass)
-        assert admin_tok.access_token
-        admin_me = client.auth.me()
+        # Admin login via Basic Auth + /auth/me
+        admin_me = client.auth.login(admin_name, admin_pass)
         assert admin_me.username == admin_name
+        assert admin_me.role == "admin"
         client.logout()
 
 
@@ -101,8 +101,9 @@ def test_stage_c_d_e_permissions_catalog_orders_and_ownership() -> None:
             assert admin_client.categories.get(created_category_id).category_id == created_category_id
             admin_client.categories.update(created_category_id, description="updated")
 
+            prod_name = f"pyclient-prod-{suffix}"
             prod = admin_client.products.create(
-                name=f"pyclient-prod-{suffix}",
+                name=prod_name,
                 price_paise=2500,
                 category_id=created_category_id,
                 description="integration test product",
@@ -110,6 +111,16 @@ def test_stage_c_d_e_permissions_catalog_orders_and_ownership() -> None:
             created_product_id = prod.product_id
             assert admin_client.products.get(created_product_id).product_id == created_product_id
             admin_client.products.update(created_product_id, price_paise=3000)
+
+            # Duplicate product name rejected with HTTP 400
+            with pytest.raises(ValidationError) as dup_exc:
+                admin_client.products.create(
+                    name=prod_name,
+                    price_paise=2500,
+                    category_id=created_category_id,
+                    description="duplicate",
+                )
+            assert dup_exc.value.status_code == 400
 
             spec = admin_client.specifications.create_for_product(
                 created_product_id, key="tier", value="test"
@@ -122,6 +133,10 @@ def test_stage_c_d_e_permissions_catalog_orders_and_ownership() -> None:
                 user_client.auth.login(user_name, user_pass)
                 assert any(c.category_id == created_category_id for c in user_client.categories.list())
                 assert any(p.product_id == created_product_id for p in user_client.products.list())
+                assert any(
+                    p.product_id == created_product_id
+                    for p in user_client.products.list(name=prod_name)
+                )
                 assert any(
                     s.specification_id == created_spec_id
                     for s in user_client.specifications.list_for_product(created_product_id)

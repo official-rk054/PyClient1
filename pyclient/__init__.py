@@ -26,7 +26,6 @@ from pyclient.models import (
     OrderStatusUpdate,
     ProductResponse,
     SpecificationResponse,
-    TokenResponse,
     UserResponse,
     UserRole,
 )
@@ -45,7 +44,6 @@ __all__ = [
     "OrderStatusUpdate",
     "ProductResponse",
     "SpecificationResponse",
-    "TokenResponse",
     "UserResponse",
     "UserRole",
     "PyClientError",

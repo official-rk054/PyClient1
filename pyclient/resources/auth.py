@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pyclient.models import VALID_USER_ROLES, TokenResponse, UserResponse, UserRole
+from pyclient.models import VALID_USER_ROLES, UserResponse, UserRole
 from pyclient.resources.base import BaseResource
 
 
@@ -28,26 +28,22 @@ class AuthResource(BaseResource):
         )
         return UserResponse.from_dict(data)
 
-    def login(self, username: str, password: str) -> TokenResponse:
-        """Authenticate with JSON credentials via `POST /auth/login` (public).
+    def login(self, username: str, password: str) -> UserResponse:
+        """Configure HTTP Basic Auth and verify credentials via `GET /auth/me`.
 
-        Extracts `access_token` from `TokenResponse` and stores it in memory
-        for subsequent authenticated requests.
+        Clears configured credentials if verification fails.
         """
         if not (1 <= len(username) <= 64):
             raise ValueError("username must be between 1 and 64 characters.")
         if not (1 <= len(password) <= 128):
             raise ValueError("password must be between 1 and 128 characters.")
 
-        data = self._transport.request(
-            "POST",
-            "/auth/login",
-            auth_required=False,
-            json={"username": username, "password": password},
-        )
-        token_response = TokenResponse.from_dict(data)
-        self._transport.set_token(token_response.access_token)
-        return token_response
+        self._transport.set_basic_auth(username, password)
+        try:
+            return self.me()
+        except Exception:
+            self._transport.clear_auth()
+            raise
 
     def me(self) -> UserResponse:
         """Fetch current authenticated user details via `GET /auth/me`."""
@@ -78,5 +74,5 @@ class AuthResource(BaseResource):
         return UserResponse.from_dict(data)
 
     def logout(self) -> None:
-        """Clear the in-memory access token."""
-        self._transport.clear_token()
+        """Clear in-memory Basic Auth credentials."""
+        self._transport.clear_auth()

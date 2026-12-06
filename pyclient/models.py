@@ -131,32 +131,6 @@ class UserResponse:
 
 
 @dataclass(frozen=True)
-class TokenResponse:
-    """Authentication token response (`TokenResponse`)."""
-
-    access_token: str
-    token_type: str
-    expires_in: int
-    user: UserResponse
-
-    @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> TokenResponse:
-        mapping = _require_mapping(data, "TokenResponse")
-        access_token = _require_str(mapping.get("access_token"), "access_token")
-        if not access_token.strip():
-            raise ValueError("access_token must be a non-empty string.")
-        token_type = _require_str(mapping.get("token_type", "bearer"), "token_type")
-        if token_type != "bearer":
-            raise ValueError("token_type must be 'bearer'.")
-        return cls(
-            access_token=access_token,
-            token_type=token_type,
-            expires_in=_require_int(mapping.get("expires_in"), "expires_in"),
-            user=UserResponse.from_dict(mapping.get("user")),  # type: ignore[arg-type]
-        )
-
-
-@dataclass(frozen=True)
 class CategoryResponse:
     """Category representation (`CategoryResponse`)."""
 
@@ -257,7 +231,7 @@ class OrderCreate:
             elif isinstance(item, Mapping):
                 if _contains_key(item, "user_id"):
                     raise ValueError(
-                        "Caller-supplied 'user_id' is not permitted; order ownership is derived from JWT."
+                        "Caller-supplied 'user_id' is not permitted; order ownership is derived from the authenticated user."
                     )
                 if set(item.keys()) != {"product_id", "quantity"}:
                     raise ValueError(

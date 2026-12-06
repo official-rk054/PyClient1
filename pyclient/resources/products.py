@@ -22,16 +22,23 @@ class ProductsResource(BaseResource):
     def list(
         self,
         *,
+        name: Optional[str] = None,
         category_id: Optional[UUID | str] = None,
         include_inactive: bool = False,
         skip: int = 0,
         limit: int = 100,
     ) -> list[ProductResponse]:
-        """List products via `GET /products` (authenticated)."""
+        """List/search products via `GET /products` (authenticated)."""
         params: dict[str, object] = {
             **validate_pagination(skip, limit),
             "include_inactive": _require_bool(include_inactive, "include_inactive"),
         }
+        if name is not None:
+            if not isinstance(name, str):
+                raise ValueError("name must be a string.")
+            cleaned_name = name.strip()
+            if cleaned_name:
+                params["name"] = cleaned_name
         if category_id is not None:
             params["category_id"] = str(parse_uuid(category_id, "category_id"))
 

@@ -100,49 +100,6 @@
         }
       }
     },
-    "/api/v1/auth/login": {
-      "post": {
-        "tags": [
-          "auth",
-          "Auth"
-        ],
-        "summary": "Authenticate and issue an access token",
-        "description": "Authenticate credentials and return a signed JWT access token.",
-        "operationId": "login_api_v1_auth_login_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LoginRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TokenResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/auth/me": {
       "get": {
         "tags": [
@@ -166,7 +123,7 @@
         },
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ]
       }
@@ -214,7 +171,7 @@
         },
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ]
       }
@@ -229,7 +186,7 @@
         "operationId": "list_categories_api_v1_categories_get",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -293,7 +250,7 @@
         "operationId": "create_category_api_v1_categories_post",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "requestBody": {
@@ -340,7 +297,7 @@
         "operationId": "get_category_api_v1_categories__category_id__get",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -387,7 +344,7 @@
         "operationId": "update_category_api_v1_categories__category_id__put",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -444,7 +401,7 @@
         "operationId": "delete_category_api_v1_categories__category_id__delete",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -493,10 +450,27 @@
         "operationId": "list_products_api_v1_products_get",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Name"
+            },
+            "description": "Filter products by name."
+          },
           {
             "name": "category_id",
             "in": "query",
@@ -584,7 +558,7 @@
         "operationId": "create_product_api_v1_products_post",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "requestBody": {
@@ -617,6 +591,19 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Duplicate product or validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "": "#/components/schemas/ErrorDetail"
+                },
+                "example": {
+                  "detail": "Product already exists"
+                }
+              }
+            }
           }
         }
       }
@@ -631,7 +618,7 @@
         "operationId": "get_product_api_v1_products__product_id__get",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -678,7 +665,7 @@
         "operationId": "update_product_api_v1_products__product_id__put",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -723,6 +710,19 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Duplicate product or validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "": "#/components/schemas/ErrorDetail"
+                },
+                "example": {
+                  "detail": "Product already exists"
+                }
+              }
+            }
           }
         }
       },
@@ -735,7 +735,7 @@
         "operationId": "delete_product_api_v1_products__product_id__delete",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -784,7 +784,7 @@
         "operationId": "list_specifications_api_v1_products__product_id__specifications_get",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -858,7 +858,7 @@
         "operationId": "create_specification_api_v1_products__product_id__specifications_post",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -917,7 +917,7 @@
         "operationId": "update_specification_api_v1_specifications__specification_id__put",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -974,7 +974,7 @@
         "operationId": "delete_specification_api_v1_specifications__specification_id__delete",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -1023,7 +1023,7 @@
         "operationId": "create_order_api_v1_orders_post",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "requestBody": {
@@ -1068,7 +1068,7 @@
         "operationId": "list_orders_api_v1_orders_get",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -1157,7 +1157,7 @@
         "operationId": "get_order_api_v1_orders__order_id__get",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -1204,7 +1204,7 @@
         "operationId": "update_order_status_api_v1_orders__order_id__put",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -1261,7 +1261,7 @@
         "operationId": "delete_order_api_v1_orders__order_id__delete",
         "security": [
           {
-            "HTTPBearer": []
+            "HTTPBasic": []
           }
         ],
         "parameters": [
@@ -1441,30 +1441,6 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
-      },
-      "LoginRequest": {
-        "properties": {
-          "username": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Username"
-          },
-          "password": {
-            "type": "string",
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Password"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "username",
-          "password"
-        ],
-        "title": "LoginRequest",
-        "description": "User login request payload."
       },
       "MessageResponse": {
         "properties": {
@@ -1909,35 +1885,6 @@
         "title": "SpecificationUpdate",
         "description": "Request payload for updating a product specification."
       },
-      "TokenResponse": {
-        "properties": {
-          "access_token": {
-            "type": "string",
-            "title": "Access Token"
-          },
-          "token_type": {
-            "type": "string",
-            "const": "bearer",
-            "title": "Token Type",
-            "default": "bearer"
-          },
-          "expires_in": {
-            "type": "integer",
-            "title": "Expires In"
-          },
-          "user": {
-            "$ref": "#/components/schemas/UserResponse"
-          }
-        },
-        "type": "object",
-        "required": [
-          "access_token",
-          "expires_in",
-          "user"
-        ],
-        "title": "TokenResponse",
-        "description": "Authentication token response with user profile."
-      },
       "UserResponse": {
         "properties": {
           "user_id": {
@@ -2018,12 +1965,25 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "ErrorDetail": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ErrorDetail"
       }
     },
     "securitySchemes": {
-      "HTTPBearer": {
+      "HTTPBasic": {
         "type": "http",
-        "scheme": "bearer"
+        "scheme": "basic"
       }
     }
   }
