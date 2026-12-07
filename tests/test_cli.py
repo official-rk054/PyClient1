@@ -21,6 +21,9 @@ PROD_UUID_2 = UUID("44444444-5555-6666-7777-888888888888")
 ORDER_UUID = UUID("55555555-6666-7777-8888-999999999999")
 ITEM_UUID_1 = UUID("66666666-7777-8888-9999-000000000001")
 ITEM_UUID_2 = UUID("66666666-7777-8888-9999-000000000002")
+SPEC_UUID_1 = UUID("77777777-8888-9999-0000-111111111111")
+SPEC_UUID_2 = UUID("77777777-8888-9999-0000-111111111112")
+SPEC_UUID_3 = UUID("77777777-8888-9999-0000-111111111113")
 NOW_ISO = "2026-12-05T10:00:00Z"
 
 
@@ -58,6 +61,20 @@ def _prod_json(
         "is_active": True,
         "created_at": NOW_ISO,
         "updated_at": NOW_ISO,
+    }
+
+
+def _spec_json(
+    key: str = "Brand",
+    value: str = "Acme",
+    specification_id: UUID = SPEC_UUID_1,
+    product_id: UUID = PROD_UUID,
+) -> dict[str, object]:
+    return {
+        "specification_id": str(specification_id),
+        "product_id": str(product_id),
+        "key": key,
+        "value": value,
     }
 
 
@@ -124,15 +141,21 @@ def test_cli_admin_create_modify_search_delete_and_exit() -> None:
                 "alice",           # Username
                 "1",               # Menu: Create Product
                 "Laptop",          # Name
-                "Ultrabook",       # Description
                 "invalid",         # Invalid integer price (recovers)
                 "-5",              # Negative price (recovers)
                 "50000",           # Valid integer price_paise
                 "1",               # Category selection #1
+                "",                # Predefined spec: Brand (skip)
+                "",                # Predefined spec: Model (skip)
+                "",                # Predefined spec: Color (skip)
+                "",                # Predefined spec: Material (skip)
+                "",                # Predefined spec: Dimensions (skip)
+                "",                # Predefined spec: Weight (skip)
+                "",                # Predefined spec: Warranty (skip)
+                "n",               # Add a custom specification? (y/N)
                 "2",               # Menu: Modify Product
                 str(PROD_UUID),    # Product ID
                 "",                # Keep name
-                "",                # Keep description
                 "55000",           # New price_paise
                 "n",               # Do not change category
                 "",                # Keep active status
@@ -145,7 +168,7 @@ def test_cli_admin_create_modify_search_delete_and_exit() -> None:
                 "3",               # Menu: Delete Product
                 str(PROD_UUID),    # Product ID
                 "y",               # Confirm delete
-                "6",               # Menu: Exit
+                "7",               # Menu: Exit
             ]
         )
 
@@ -161,10 +184,13 @@ def test_cli_admin_create_modify_search_delete_and_exit() -> None:
     assert "secret123" not in text
     assert "1. Create Product" in text
     assert "5. Manage Orders" in text
-    assert "6. Exit" in text
+    assert "6. Manage Specifications" in text
+    assert "7. Exit" in text
     assert "Product created successfully" in text
+    assert "No specifications added." in text
     assert "Product updated successfully" in text
     assert "Found 1 product(s):" in text
+    assert "Description:" not in text
     assert "Success: Product soft-deleted" in text
     assert json.loads(create_route.calls[0].request.content)["price_paise"] == 50000
     assert json.loads(update_route.calls[0].request.content) == {"price_paise": 55000}
@@ -239,10 +265,9 @@ def test_cli_handles_duplicate_product_400_and_auth_failure() -> None:
                 "alice",
                 "1",
                 "Laptop",
-                "Ultrabook",
                 "50000",
                 "1",
-                "6",
+                "7",
             ]
         )
         code = run_cli(
@@ -448,7 +473,7 @@ def test_cli_admin_manage_orders_list_view_update_delete_and_back() -> None:
                 str(ORDER_UUID),
                 "y",               # Confirm delete
                 "5",               # Manage Orders: Back to Admin Menu
-                "6",               # Admin Menu: Exit
+                "7",               # Admin Menu: Exit
             ]
         )
 
@@ -492,4 +517,187 @@ def test_cli_admin_manage_orders_list_view_update_delete_and_back() -> None:
     assert delete_route.call_count == 1
 
     # Back to Admin Menu and Exit
+    assert "Goodbye." in text
+
+
+def test_cli_admin_create_product_with_predefined_and_custom_specs() -> None:
+    out = io.StringIO()
+    with respx.mock(base_url=API_URL, assert_all_called=True) as mock:
+        mock.get("/auth/me").mock(return_value=httpx.Response(200, json=_user_json("admin")))
+        mock.get("/categories").mock(return_value=httpx.Response(200, json=[_cat_json()]))
+        create_route = mock.post("/products").mock(
+            return_value=httpx.Response(201, json=_prod_json())
+        )
+        spec_route = mock.post(f"/products/{PROD_UUID}/specifications").mock(
+            side_effect=[
+                httpx.Response(
+                    201,
+                    json=_spec_json(key="Brand", value="Acme", specification_id=SPEC_UUID_1),
+                ),
+                httpx.Response(
+                    201,
+                    json=_spec_json(key="Color", value="Silver", specification_id=SPEC_UUID_2),
+                ),
+                httpx.Response(
+                    201,
+                    json=_spec_json(
+                        key="Storage", value="1TB SSD", specification_id=SPEC_UUID_3
+                    ),
+                ),
+            ]
+        )
+
+        inputs = _make_inputs(
+            [
+                BASE_URL,
+                "alice",
+                "1",        # Admin Menu: Create Product
+                "Laptop",   # Name
+                "50000",    # Price in paise
+                "1",        # Category selection #1
+                "Acme",     # Brand
+                "",         # Model (skip)
+                "Silver",   # Color
+                "",         # Material (skip)
+                "",         # Dimensions (skip)
+                "",         # Weight (skip)
+                "",         # Warranty (skip)
+                "y",        # Add a custom specification?
+                "Storage",  # Custom key
+                "1TB SSD",  # Custom value
+                "n",        # Add another custom specification?
+                "7",        # Admin Menu: Exit
+            ]
+        )
+
+        code = run_cli(
+            input_fn=inputs,
+            password_fn=lambda _p="": "secret123",
+            output=out,
+            client_factory=lambda url: ProductClient(base_url=url, timeout=5.0),
+        )
+
+    assert code == 0
+    text = out.getvalue()
+    assert json.loads(create_route.calls[0].request.content)["description"] == ""
+    assert spec_route.call_count == 3
+    assert [json.loads(c.request.content) for c in spec_route.calls] == [
+        {"key": "Brand", "value": "Acme"},
+        {"key": "Color", "value": "Silver"},
+        {"key": "Storage", "value": "1TB SSD"},
+    ]
+    assert "Saved 3 specification(s)." in text
+    assert f"Brand: Acme (specification_id={SPEC_UUID_1})" in text
+    assert f"Color: Silver (specification_id={SPEC_UUID_2})" in text
+    assert f"Storage: 1TB SSD (specification_id={SPEC_UUID_3})" in text
+    assert "Goodbye." in text
+
+
+def test_cli_admin_manage_specifications_submenu() -> None:
+    out = io.StringIO()
+    with respx.mock(base_url=API_URL, assert_all_called=True) as mock:
+        mock.get("/auth/me").mock(return_value=httpx.Response(200, json=_user_json("admin")))
+        list_route = mock.get(f"/products/{PROD_UUID}/specifications").mock(
+            side_effect=[
+                httpx.Response(200, json=[]),
+                httpx.Response(
+                    200,
+                    json=[_spec_json(key="Brand", value="Acme", specification_id=SPEC_UUID_1)],
+                ),
+            ]
+        )
+        create_route = mock.post(f"/products/{PROD_UUID}/specifications").mock(
+            side_effect=[
+                httpx.Response(
+                    201,
+                    json=_spec_json(
+                        key="Warranty", value="2 years", specification_id=SPEC_UUID_2
+                    ),
+                ),
+                httpx.Response(
+                    201,
+                    json=_spec_json(key="RAM", value="16GB", specification_id=SPEC_UUID_3),
+                ),
+            ]
+        )
+        update_route = mock.put(f"/specifications/{SPEC_UUID_1}").mock(
+            return_value=httpx.Response(
+                200,
+                json=_spec_json(key="Brand", value="Acme Pro", specification_id=SPEC_UUID_1),
+            )
+        )
+        delete_route = mock.delete(f"/specifications/{SPEC_UUID_1}").mock(
+            return_value=httpx.Response(200, json={"message": "Specification deleted"})
+        )
+
+        inputs = _make_inputs(
+            [
+                BASE_URL,
+                "alice",
+                "6",               # Admin Menu: Manage Specifications
+                str(PROD_UUID),    # Product ID (UUID)
+                "9",               # Invalid submenu selection (recovers)
+                "1",               # 1. List Specifications (empty)
+                "1",               # 1. List Specifications (populated)
+                "2",               # 2. Fill Predefined Specs Form
+                "",                # Brand (skip)
+                "",                # Model (skip)
+                "",                # Color (skip)
+                "",                # Material (skip)
+                "",                # Dimensions (skip)
+                "",                # Weight (skip)
+                "2 years",         # Warranty
+                "n",               # Add a custom specification?
+                "3",               # 3. Add Custom Specification
+                "RAM",             # Specification key
+                "16GB",            # Specification value
+                "4",               # 4. Update Specification
+                str(SPEC_UUID_1),  # Specification ID
+                "",                # New key (keep)
+                "Acme Pro",        # New value
+                "5",               # 5. Delete Specification (cancel)
+                str(SPEC_UUID_1),  # Specification ID
+                "n",               # Cancel delete
+                "5",               # 5. Delete Specification (confirm)
+                str(SPEC_UUID_1),  # Specification ID
+                "y",               # Confirm delete
+                "6",               # 6. Back
+                "7",               # Admin Menu: Exit
+            ]
+        )
+
+        code = run_cli(
+            input_fn=inputs,
+            password_fn=lambda _p="": "secret123",
+            output=out,
+            client_factory=lambda url: ProductClient(base_url=url, timeout=5.0),
+        )
+
+    assert code == 0
+    text = out.getvalue()
+
+    assert "--- Manage Specifications ---" in text
+    assert "Invalid menu selection. Please try again." in text
+
+    assert list_route.call_count == 2
+    assert "No specifications found." in text
+    assert "Found 1 specification(s):" in text
+    assert f"- Brand: Acme | specification_id={SPEC_UUID_1}" in text
+
+    assert create_route.call_count == 2
+    assert [json.loads(c.request.content) for c in create_route.calls] == [
+        {"key": "Warranty", "value": "2 years"},
+        {"key": "RAM", "value": "16GB"},
+    ]
+    assert "Saved 1 specification(s)." in text
+    assert "Specification added:" in text
+    assert f"- RAM: 16GB | specification_id={SPEC_UUID_3}" in text
+
+    assert json.loads(update_route.calls[0].request.content) == {"value": "Acme Pro"}
+    assert "Specification updated:" in text
+    assert f"- Brand: Acme Pro | specification_id={SPEC_UUID_1}" in text
+
+    assert "Delete cancelled." in text
+    assert "Success: Specification deleted" in text
+    assert delete_route.call_count == 1
     assert "Goodbye." in text

@@ -26,8 +26,19 @@ from pyclient.models import (
     OrderResponse,
     OrderStatus,
     ProductResponse,
+    SpecificationResponse,
     UserResponse,
     parse_uuid,
+)
+
+PREDEFINED_SPEC_KEYS: tuple[str, ...] = (
+    "Brand",
+    "Model",
+    "Color",
+    "Material",
+    "Dimensions",
+    "Weight",
+    "Warranty",
 )
 
 
@@ -174,8 +185,59 @@ def _print_product(product: ProductResponse, output: TextIO) -> None:
         f"| product_id={product.product_id} | category_id={product.category_id}",
         file=output,
     )
-    if product.description:
-        print(f"  Description: {product.description}", file=output)
+
+
+def _fill_predefined_specs_form(
+    client: ProductClient,
+    product_id: str,
+    *,
+    input_fn: Callable[[str], str],
+    output: TextIO,
+) -> list[SpecificationResponse]:
+    print("\n--- Product Specifications Form (leave blank to skip) ---", file=output)
+    created_specs: list[SpecificationResponse] = []
+    for key in PREDEFINED_SPEC_KEYS:
+        val = input_fn(f"{key}: ").strip()
+        if val:
+            spec = client.specifications.create_for_product(
+                product_id,
+                key=key,
+                value=val,
+            )
+            created_specs.append(spec)
+
+    add_custom = _prompt_bool_optional(
+        "Add a custom specification? (y/N): ",
+        default=False,
+        input_fn=input_fn,
+        output=output,
+    )
+    while add_custom:
+        key = _prompt_non_empty("Specification key: ", input_fn=input_fn, output=output)
+        value = _prompt_non_empty("Specification value: ", input_fn=input_fn, output=output)
+        spec = client.specifications.create_for_product(
+            product_id,
+            key=key,
+            value=value,
+        )
+        created_specs.append(spec)
+        add_custom = _prompt_bool_optional(
+            "Add another custom specification? (y/N): ",
+            default=False,
+            input_fn=input_fn,
+            output=output,
+        )
+
+    if not created_specs:
+        print("No specifications added.", file=output)
+    else:
+        print(f"\nSaved {len(created_specs)} specification(s).", file=output)
+        for spec in created_specs:
+            print(
+                f"  - {spec.key}: {spec.value} (specification_id={spec.specification_id})",
+                file=output,
+            )
+    return created_specs
 
 
 def _handle_create_product(
@@ -190,7 +252,6 @@ def _handle_create_product(
         return
 
     name = _prompt_non_empty("Product name: ", input_fn=input_fn, output=output)
-    description = input_fn("Description (optional): ").strip()
     price_paise = _prompt_int(
         "Price in paise (positive integer): ",
         min_value=1,
@@ -206,10 +267,15 @@ def _handle_create_product(
         name=name,
         price_paise=price_paise,
         category_id=category_id,
-        description=description,
     )
     print("\nProduct created successfully:", file=output)
     _print_product(created, output)
+    _fill_predefined_specs_form(
+        client,
+        str(created.product_id),
+        input_fn=input_fn,
+        output=output,
+    )
 
 
 def _handle_modify_product(
@@ -224,9 +290,6 @@ def _handle_modify_product(
     print("Leave a field blank to keep its current value.", file=output)
     raw_name = input_fn("New name: ").strip()
     name = raw_name if raw_name else None
-
-    raw_desc = input_fn("New description: ").strip()
-    description = raw_desc if raw_desc else None
 
     price_paise = _prompt_int(
         "New price in paise (positive integer): ",
@@ -254,14 +317,13 @@ def _handle_modify_product(
         output=output,
     )
 
-    if all(v is None for v in (name, description, price_paise, category_id, is_active)):
+    if all(v is None for v in (name, price_paise, category_id, is_active)):
         print("No fields were modified.", file=output)
         return
 
     updated = client.products.update(
         product_id,
         name=name,
-        description=description,
         price_paise=price_paise,
         category_id=category_id,
         is_active=is_active,
@@ -567,6 +629,108 @@ def _handle_manage_orders(
             print(_format_error(exc), file=output)
 
 
+def _handle_manage_specifications(
+    client: ProductClient,
+    *,
+    input_fn: Callable[[str], str],
+    output: TextIO,
+) -> None:
+    raw_id = _prompt_non_empty("Product ID (UUID): ", input_fn=input_fn, output=output)
+    product_id = str(parse_uuid(raw_id, "product_id"))
+
+    while True:
+        print("\n--- Manage Specifications ---", file=output)
+        print("1. List Specifications", file=output)
+        print("2. Fill Predefined Specs Form", file=output)
+        print("3. Add Custom Specification", file=output)
+        print("4. Update Specification", file=output)
+        print("5. Delete Specification", file=output)
+        print("6. Back", file=output)
+        choice = input_fn("Select an option (1-6): ").strip()
+
+        if choice == "6":
+            return
+        if choice not in ("1", "2", "3", "4", "5"):
+            print("Invalid menu selection. Please try again.", file=output)
+            continue
+
+        try:
+            if choice == "1":
+                specs = client.specifications.list_for_product(product_id)
+                if not specs:
+                    print("\nNo specifications found.", file=output)
+                else:
+                    print(f"\nFound {len(specs)} specification(s):", file=output)
+                    for spec in specs:
+                        print(
+                            f"- {spec.key}: {spec.value} | specification_id={spec.specification_id}",
+                            file=output,
+                        )
+            elif choice == "2":
+                _fill_predefined_specs_form(
+                    client,
+                    product_id,
+                    input_fn=input_fn,
+                    output=output,
+                )
+            elif choice == "3":
+                key = _prompt_non_empty("Specification key: ", input_fn=input_fn, output=output)
+                value = _prompt_non_empty("Specification value: ", input_fn=input_fn, output=output)
+                spec = client.specifications.create_for_product(
+                    product_id,
+                    key=key,
+                    value=value,
+                )
+                print("\nSpecification added:", file=output)
+                print(
+                    f"- {spec.key}: {spec.value} | specification_id={spec.specification_id}",
+                    file=output,
+                )
+            elif choice == "4":
+                raw_spec_id = _prompt_non_empty(
+                    "Specification ID (UUID) to update: ",
+                    input_fn=input_fn,
+                    output=output,
+                )
+                spec_id = str(parse_uuid(raw_spec_id, "specification_id"))
+                print("Leave a field blank to keep its current value.", file=output)
+                raw_key = input_fn("New key: ").strip()
+                key = raw_key if raw_key else None
+                raw_val = input_fn("New value: ").strip()
+                value = raw_val if raw_val else None
+                if key is None and value is None:
+                    print("No fields were modified.", file=output)
+                else:
+                    updated = client.specifications.update(spec_id, key=key, value=value)
+                    print("\nSpecification updated:", file=output)
+                    print(
+                        f"- {updated.key}: {updated.value} | specification_id={updated.specification_id}",
+                        file=output,
+                    )
+            elif choice == "5":
+                raw_spec_id = _prompt_non_empty(
+                    "Specification ID (UUID) to delete: ",
+                    input_fn=input_fn,
+                    output=output,
+                )
+                spec_id = str(parse_uuid(raw_spec_id, "specification_id"))
+                confirm = _prompt_bool_optional(
+                    f"Confirm delete specification {spec_id}? (y/N): ",
+                    default=False,
+                    input_fn=input_fn,
+                    output=output,
+                )
+                if not confirm:
+                    print("Delete cancelled.", file=output)
+                else:
+                    result = client.specifications.delete(spec_id)
+                    print(f"Success: {result.message}", file=output)
+        except (EOFError, KeyboardInterrupt):
+            raise
+        except Exception as exc:
+            print(_format_error(exc), file=output)
+
+
 def run_cli(
     *,
     input_fn: Callable[[str], str] = input,
@@ -609,15 +773,17 @@ def run_cli(
                     print("3. Delete Product", file=output)
                     print("4. Search Product", file=output)
                     print("5. Manage Orders", file=output)
-                    print("6. Exit", file=output)
-                    choice = input_fn("Select an option (1-6): ").strip()
+                    print("6. Manage Specifications", file=output)
+                    print("7. Exit", file=output)
+                    choice = input_fn("Select an option (1-7): ").strip()
                     action_map = {
                         "1": "create",
                         "2": "modify",
                         "3": "delete",
                         "4": "search",
                         "5": "manage_orders",
-                        "6": "exit",
+                        "6": "manage_specs",
+                        "7": "exit",
                     }
                 else:
                     print("\n--- User Menu ---", file=output)
@@ -656,6 +822,8 @@ def run_cli(
                         _handle_view_orders(client, input_fn=input_fn, output=output)
                     elif action == "manage_orders":
                         _handle_manage_orders(client, input_fn=input_fn, output=output)
+                    elif action == "manage_specs":
+                        _handle_manage_specifications(client, input_fn=input_fn, output=output)
                 except Exception as exc:
                     print(_format_error(exc), file=output)
     except (EOFError, KeyboardInterrupt):
