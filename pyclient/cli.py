@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import getpass
-from typing import Callable, Optional, TextIO
+from typing import Callable, Optional, TextIO, cast
 import sys
 
 from pyclient.client import ProductClient
@@ -19,7 +19,16 @@ from pyclient.exceptions import (
     TimeoutError as PyClientTimeoutError,
     ValidationError,
 )
-from pyclient.models import CategoryResponse, ProductResponse, UserResponse, parse_uuid
+from pyclient.models import (
+    VALID_ORDER_STATUSES,
+    CategoryResponse,
+    OrderItemCreate,
+    OrderResponse,
+    OrderStatus,
+    ProductResponse,
+    UserResponse,
+    parse_uuid,
+)
 
 
 def _format_api_error(exc: APIError) -> str:
@@ -344,6 +353,220 @@ def _handle_search_products(
         _print_product(prod, output)
 
 
+def _print_order(order: OrderResponse, output: TextIO) -> None:
+    print(
+        f"- order_id={order.order_id} | status={order.status} "
+        f"| total_amount_paise={order.total_amount_paise} | created_at={order.created_at} "
+        f"| user_id={order.user_id}",
+        file=output,
+    )
+    for item in order.items:
+        print(
+            f"  - product_id={item.product_id} | quantity={item.quantity} "
+            f"| unit_price_paise={item.unit_price_paise}",
+            file=output,
+        )
+
+
+def _handle_order_products(
+    client: ProductClient,
+    *,
+    input_fn: Callable[[str], str],
+    output: TextIO,
+) -> None:
+    products = client.products.list(include_inactive=False, skip=0, limit=100)
+    if not products:
+        print("No active products available to order.", file=output)
+        return
+
+    print("\nActive Products:", file=output)
+    for idx, prod in enumerate(products, start=1):
+        print(
+            f"  {idx}. {prod.name} (product_id={prod.product_id}, price_paise={prod.price_paise})",
+            file=output,
+        )
+
+    items: list[OrderItemCreate] = []
+    while len(items) < 100:
+        while True:
+            raw = input_fn("Select product number or UUID: ").strip()
+            try:
+                choice = int(raw)
+            except ValueError:
+                try:
+                    product_id = str(parse_uuid(raw, "product_id"))
+                    break
+                except ValueError:
+                    print("Enter a valid product number or UUID.", file=output)
+                    continue
+            if 1 <= choice <= len(products):
+                product_id = str(products[choice - 1].product_id)
+                break
+            print(f"Choice must be between 1 and {len(products)}.", file=output)
+
+        quantity = _prompt_int(
+            "Quantity (1-1000): ",
+            min_value=1,
+            max_value=1000,
+            input_fn=input_fn,
+            output=output,
+        )
+        assert quantity is not None
+        items.append(OrderItemCreate(product_id=product_id, quantity=quantity))
+
+        if len(items) >= 100:
+            print("Maximum of 100 items per order reached.", file=output)
+            break
+
+        add_more = _prompt_bool_optional(
+            "Add another item? (y/N): ",
+            default=False,
+            input_fn=input_fn,
+            output=output,
+        )
+        if not add_more:
+            break
+
+    order = client.orders.create(items)
+    print("\nOrder placed successfully:", file=output)
+    _print_order(order, output)
+
+
+def _handle_view_orders(
+    client: ProductClient,
+    *,
+    input_fn: Callable[[str], str],
+    output: TextIO,
+) -> None:
+    status: Optional[OrderStatus] = None
+    while True:
+        raw_status = (
+            input_fn(
+                "Status filter (pending, confirmed, shipped, delivered, cancelled; blank for all): "
+            )
+            .strip()
+            .lower()
+        )
+        if not raw_status:
+            break
+        if raw_status in VALID_ORDER_STATUSES:
+            status = cast(OrderStatus, raw_status)
+            break
+        print(
+            f"Invalid status. Must be one of: {', '.join(sorted(VALID_ORDER_STATUSES))}.",
+            file=output,
+        )
+
+    skip = _prompt_int(
+        "Skip (default 0): ",
+        min_value=0,
+        default=0,
+        input_fn=input_fn,
+        output=output,
+    )
+    limit = _prompt_int(
+        "Limit (1-200, default 100): ",
+        min_value=1,
+        max_value=200,
+        default=100,
+        input_fn=input_fn,
+        output=output,
+    )
+    assert skip is not None and limit is not None
+
+    orders = client.orders.list(status=status, skip=skip, limit=limit)
+    if not orders:
+        print("\nNo orders found.", file=output)
+        return
+
+    print(f"\nFound {len(orders)} order(s):", file=output)
+    for order in orders:
+        _print_order(order, output)
+
+
+def _handle_manage_orders(
+    client: ProductClient,
+    *,
+    input_fn: Callable[[str], str],
+    output: TextIO,
+) -> None:
+    while True:
+        print("\n--- Manage Orders ---", file=output)
+        print("1. List Orders", file=output)
+        print("2. View Order by ID", file=output)
+        print("3. Update Order Status", file=output)
+        print("4. Delete Order", file=output)
+        print("5. Back", file=output)
+        choice = input_fn("Select an option (1-5): ").strip()
+
+        if choice == "5":
+            return
+        if choice not in ("1", "2", "3", "4"):
+            print("Invalid menu selection. Please try again.", file=output)
+            continue
+
+        try:
+            if choice == "1":
+                _handle_view_orders(client, input_fn=input_fn, output=output)
+            elif choice == "2":
+                raw_id = _prompt_non_empty(
+                    "Order ID (UUID): ",
+                    input_fn=input_fn,
+                    output=output,
+                )
+                order_id = str(parse_uuid(raw_id, "order_id"))
+                order = client.orders.get(order_id)
+                print("\nOrder details:", file=output)
+                _print_order(order, output)
+            elif choice == "3":
+                raw_id = _prompt_non_empty(
+                    "Order ID (UUID) to update: ",
+                    input_fn=input_fn,
+                    output=output,
+                )
+                order_id = str(parse_uuid(raw_id, "order_id"))
+                while True:
+                    raw_status = (
+                        input_fn(
+                            "New status (pending, confirmed, shipped, delivered, cancelled): "
+                        )
+                        .strip()
+                        .lower()
+                    )
+                    if raw_status in VALID_ORDER_STATUSES:
+                        status = cast(OrderStatus, raw_status)
+                        break
+                    print(
+                        f"Invalid status. Must be one of: {', '.join(sorted(VALID_ORDER_STATUSES))}.",
+                        file=output,
+                    )
+                updated = client.orders.update(order_id, status=status)
+                print("\nOrder updated successfully:", file=output)
+                _print_order(updated, output)
+            elif choice == "4":
+                raw_id = _prompt_non_empty(
+                    "Order ID (UUID) to delete: ",
+                    input_fn=input_fn,
+                    output=output,
+                )
+                order_id = str(parse_uuid(raw_id, "order_id"))
+                confirm = _prompt_bool_optional(
+                    f"Confirm delete order {order_id}? (y/N): ",
+                    default=False,
+                    input_fn=input_fn,
+                    output=output,
+                )
+                if not confirm:
+                    print("Delete cancelled.", file=output)
+                else:
+                    result = client.orders.delete(order_id)
+                    print(f"Success: {result.message}", file=output)
+        except (EOFError, KeyboardInterrupt):
+            raise
+        except Exception as exc:
+            print(_format_error(exc), file=output)
+
+
 def run_cli(
     *,
     input_fn: Callable[[str], str] = input,
@@ -385,23 +608,29 @@ def run_cli(
                     print("2. Modify Product", file=output)
                     print("3. Delete Product", file=output)
                     print("4. Search Product", file=output)
-                    print("5. Exit", file=output)
-                    choice = input_fn("Select an option (1-5): ").strip()
+                    print("5. Manage Orders", file=output)
+                    print("6. Exit", file=output)
+                    choice = input_fn("Select an option (1-6): ").strip()
                     action_map = {
                         "1": "create",
                         "2": "modify",
                         "3": "delete",
                         "4": "search",
-                        "5": "exit",
+                        "5": "manage_orders",
+                        "6": "exit",
                     }
                 else:
                     print("\n--- User Menu ---", file=output)
                     print("1. Search Product", file=output)
-                    print("2. Exit", file=output)
-                    choice = input_fn("Select an option (1-2): ").strip()
+                    print("2. Order Products", file=output)
+                    print("3. My Orders", file=output)
+                    print("4. Exit", file=output)
+                    choice = input_fn("Select an option (1-4): ").strip()
                     action_map = {
                         "1": "search",
-                        "2": "exit",
+                        "2": "order",
+                        "3": "orders",
+                        "4": "exit",
                     }
 
                 action = action_map.get(choice)
@@ -421,6 +650,12 @@ def run_cli(
                         _handle_delete_product(client, input_fn=input_fn, output=output)
                     elif action == "search":
                         _handle_search_products(client, input_fn=input_fn, output=output)
+                    elif action == "order":
+                        _handle_order_products(client, input_fn=input_fn, output=output)
+                    elif action == "orders":
+                        _handle_view_orders(client, input_fn=input_fn, output=output)
+                    elif action == "manage_orders":
+                        _handle_manage_orders(client, input_fn=input_fn, output=output)
                 except Exception as exc:
                     print(_format_error(exc), file=output)
     except (EOFError, KeyboardInterrupt):
